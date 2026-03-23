@@ -1,0 +1,962 @@
+local plrs   = game:GetService("Players")
+local repsto = game:GetService("ReplicatedStorage")
+local uis    = game:GetService("UserInputService")
+local lp     = plrs.LocalPlayer
+local plrgui = lp:WaitForChild("PlayerGui")
+
+-- ============================================================
+-- CORE
+-- ============================================================
+
+local core = { AdminRemote = nil }
+
+local function fireAdmin(...)
+	if not core.AdminRemote then return end
+	local a = {...}
+	task.spawn(function()
+		core.AdminRemote:InvokeServer(unpack(a))
+	end)
+end
+
+task.spawn(function()
+	if not lp.Character then lp.CharacterAdded:Wait() end
+	task.wait(1)
+	local net      = repsto:WaitForChild("Packages"):WaitForChild("Net")
+	local children = net:GetChildren()
+	local byIdx, byName = {}, {}
+	for i, obj in ipairs(children) do
+		byIdx[i] = obj; byName[obj.Name] = i
+	end
+	local anchorIdx = byName["RF/a0e78691-cb9b-4efc-ac08-9c06fea70059"]
+	if anchorIdx then
+		local actual = byIdx[anchorIdx + 1]
+		if actual then core.AdminRemote = actual end
+	end
+end)
+
+-- ============================================================
+-- DATA
+-- ============================================================
+
+local SPAM_ID = "f888ee6e-c86d-46e1-93d7-0639d6635d42"
+
+local ACTIONS = {
+	{ label = "🚀", key = "rocket"  },
+	{ label = "🤸", key = "ragdoll" },
+	{ label = "🎈", key = "balloon" },
+	{ label = "🔄", key = "inverse" },
+	{ label = "⛓️", key = "jail"    },
+	{ label = "🎭", key = "morph"   },
+	{ label = "All", key = "all", isText = true },
+}
+
+local ALL_COMMANDS = {
+	{ key = "rocket",      label = "🚀  Rocket"      },
+	{ key = "ragdoll",     label = "🤸  Ragdoll"     },
+	{ key = "balloon",     label = "🎈  Balloon"     },
+	{ key = "inverse",     label = "🔄  Inverse"     },
+	{ key = "jail",        label = "⛓️  Jail"        },
+	{ key = "morph",       label = "🎭  Morph"       },
+	{ key = "nightvision", label = "🌙  Nightvision" },
+	{ key = "jumpscare",   label = "👻  Jumpscare"   },
+	{ key = "tiny",        label = "🐜  Tiny"        },
+}
+
+local commandEnabled = {}
+for _, cmd in ipairs(ALL_COMMANDS) do
+	commandEnabled[cmd.key] = true
+end
+
+-- ============================================================
+-- BLACKLIST
+-- ============================================================
+
+local blacklist = {}
+
+local function isBlacklisted(p)
+	return blacklist[p.UserId] == true
+end
+
+-- ============================================================
+-- DELAYS
+-- ============================================================
+
+local mainDelay  = 2
+local clickDelay = 2
+local stealDelay = 2
+
+-- ============================================================
+-- SETTINGS STATE (early declaration for autosave)
+-- ============================================================
+
+local clickToAP   = false
+local randomMode  = false
+local autoHideGUI = false
+
+-- ============================================================
+-- AUTOSAVE via _G (survives re-execution in same session)
+-- ============================================================
+
+local SAVE_KEY = "NovaTradesHub_v1"
+
+local function saveSettings()
+	_G[SAVE_KEY] = {
+		autoHideGUI = autoHideGUI,
+		clickToAP   = clickToAP,
+		randomMode  = randomMode,
+	}
+end
+
+local function getSaved()
+	return _G[SAVE_KEY]
+end
+
+-- ============================================================
+-- SPAM
+-- ============================================================
+
+local function spamAction(p, key)
+	if not core.AdminRemote then return end
+	if not p or p == lp then return end
+	if isBlacklisted(p) then return end
+	task.spawn(function()
+		if key == "all" then
+			for _, cmd in ipairs(ALL_COMMANDS) do
+				if commandEnabled[cmd.key] then
+					if mainDelay > 0 then task.wait(mainDelay / 100) end
+					fireAdmin(SPAM_ID, p, cmd.key)
+				end
+			end
+		else
+			if commandEnabled[key] ~= false then
+				if mainDelay > 0 then task.wait(mainDelay / 100) end
+				fireAdmin(SPAM_ID, p, key)
+			end
+		end
+	end)
+end
+
+local function getNearestPlayer()
+	local lChar = lp.Character
+	if not lChar then return nil end
+	local lRoot = lChar:FindFirstChild("HumanoidRootPart")
+	if not lRoot then return nil end
+	local nearest, bestDist = nil, math.huge
+	for _, p in pairs(plrs:GetPlayers()) do
+		if p == lp or isBlacklisted(p) then continue end
+		local pChar = p.Character; if not pChar then continue end
+		local pRoot = pChar:FindFirstChild("HumanoidRootPart"); if not pRoot then continue end
+		local dist = (lRoot.Position - pRoot.Position).Magnitude
+		if dist < bestDist then bestDist = dist; nearest = p end
+	end
+	return nearest
+end
+
+-- ============================================================
+-- PALETTE
+-- ============================================================
+
+local C = {
+	bg       = Color3.fromRGB(14, 10, 22),
+	card     = Color3.fromRGB(26, 20, 40),
+	btn      = Color3.fromRGB(36, 28, 56),
+	btnHover = Color3.fromRGB(55, 44, 85),
+	border   = Color3.fromRGB(120, 60, 200),
+	glow     = Color3.fromRGB(160, 80, 255),
+	red      = Color3.fromRGB(200, 50, 50),
+	redHover = Color3.fromRGB(230, 70, 70),
+	text     = Color3.fromRGB(240, 235, 255),
+	subtext  = Color3.fromRGB(140, 125, 170),
+	white    = Color3.fromRGB(255, 255, 255),
+}
+
+-- ============================================================
+-- ROOT GUI
+-- ============================================================
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "NovaTradesHub"; sg.ResetOnSpawn = false
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; sg.Parent = plrgui
+
+-- ============================================================
+-- MAIN PANEL
+-- ============================================================
+
+local PANEL_W, PANEL_H = 500, 360
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.Size = UDim2.new(0, PANEL_W, 0, PANEL_H)
+panel.Position = UDim2.new(0.5, 0, 0.5, 0)
+panel.AnchorPoint = Vector2.new(0.5, 0.5)
+panel.BackgroundColor3 = C.bg; panel.BorderSizePixel = 0
+panel.ClipsDescendants = true; panel.Parent = sg
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 14)
+
+local panelStroke = Instance.new("UIStroke", panel)
+panelStroke.Color = C.border; panelStroke.Thickness = 1.5; panelStroke.Transparency = 0.15
+
+local grad = Instance.new("UIGradient", panel)
+grad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 18, 65)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 7, 18)),
+}); grad.Rotation = 130
+
+-- ============================================================
+-- TITLE BAR
+-- ============================================================
+
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 36)
+titleBar.BackgroundColor3 = Color3.fromRGB(22, 14, 38)
+titleBar.BorderSizePixel = 0; titleBar.ZIndex = 2; titleBar.Parent = panel
+
+local tbGrad = Instance.new("UIGradient", titleBar)
+tbGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 22, 95)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 9, 30)),
+}); tbGrad.Rotation = 90
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -80, 1, 0); titleLabel.Position = UDim2.new(0, 14, 0, 0)
+titleLabel.BackgroundTransparency = 1; titleLabel.Text = "Nova Trades  Spammer"
+titleLabel.TextColor3 = C.white; titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 13; titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.ZIndex = 3; titleLabel.Parent = titleBar
+
+local verTag = Instance.new("TextLabel")
+verTag.Size = UDim2.new(0, 40, 0, 16); verTag.Position = UDim2.new(1, -90, 0.5, -8)
+verTag.BackgroundColor3 = C.border; verTag.BackgroundTransparency = 0.5
+verTag.Text = "v2.0"; verTag.TextColor3 = C.white; verTag.Font = Enum.Font.GothamBold
+verTag.TextSize = 9; verTag.ZIndex = 3; verTag.Parent = titleBar
+Instance.new("UICorner", verTag).CornerRadius = UDim.new(1, 0)
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 22, 0, 22); minBtn.Position = UDim2.new(1, -32, 0.5, -11)
+minBtn.BackgroundColor3 = C.btn; minBtn.Text = "–"; minBtn.TextColor3 = C.glow
+minBtn.Font = Enum.Font.GothamBold; minBtn.TextSize = 14; minBtn.BorderSizePixel = 0
+minBtn.ZIndex = 4; minBtn.Parent = titleBar
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", minBtn).Color = C.border
+
+-- ============================================================
+-- TAB BAR
+-- ============================================================
+
+local TAB_H = 36
+local TAB_NAMES = { "PLAYERS", "CMDS", "SETTINGS" }
+
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, 0, 0, TAB_H); tabBar.Position = UDim2.new(0, 0, 0, 36)
+tabBar.BackgroundColor3 = Color3.fromRGB(12, 8, 20); tabBar.BorderSizePixel = 0
+tabBar.ZIndex = 2; tabBar.Parent = panel
+
+local divider = Instance.new("Frame")
+divider.Size = UDim2.new(1, 0, 0, 1); divider.Position = UDim2.new(0, 0, 1, -1)
+divider.BackgroundColor3 = C.border; divider.BackgroundTransparency = 0.4
+divider.BorderSizePixel = 0; divider.ZIndex = 3; divider.Parent = tabBar
+
+local tabBtns, tabUnderlines = {}, {}
+for i, name in ipairs(TAB_NAMES) do
+	local t = Instance.new("TextButton")
+	t.Size = UDim2.new(1 / #TAB_NAMES, 0, 1, 0)
+	t.Position = UDim2.new((i - 1) / #TAB_NAMES, 0, 0, 0)
+	t.BackgroundTransparency = 1; t.Text = name
+	t.TextColor3 = i == 1 and C.white or Color3.fromRGB(110, 95, 140)
+	t.Font = Enum.Font.GothamBold; t.TextSize = 12
+	t.BorderSizePixel = 0; t.ZIndex = 3; t.Parent = tabBar
+	tabBtns[i] = t
+	t.MouseEnter:Connect(function()
+		if not tabUnderlines[i].Visible then t.TextColor3 = Color3.fromRGB(180, 160, 220) end
+	end)
+	t.MouseLeave:Connect(function()
+		if not tabUnderlines[i].Visible then t.TextColor3 = Color3.fromRGB(110, 95, 140) end
+	end)
+	local ul = Instance.new("Frame")
+	ul.Size = UDim2.new(0.65, 0, 0, 3); ul.Position = UDim2.new(0.175, 0, 1, -3)
+	ul.BackgroundColor3 = C.glow; ul.BorderSizePixel = 0; ul.ZIndex = 4
+	ul.Visible = (i == 1); ul.Parent = t
+	Instance.new("UICorner", ul).CornerRadius = UDim.new(1, 0)
+	tabUnderlines[i] = ul
+end
+
+-- ============================================================
+-- CONTENT FRAMES
+-- ============================================================
+
+local CONTENT_Y = 36 + TAB_H
+local CONTENT_H = PANEL_H - CONTENT_Y
+
+local function makeContent(visible)
+	local f = Instance.new("ScrollingFrame")
+	f.Position = UDim2.new(0, 8, 0, CONTENT_Y + 4)
+	f.Size = UDim2.new(1, -16, 0, CONTENT_H - 8)
+	f.BackgroundTransparency = 1; f.BorderSizePixel = 0
+	f.ScrollBarThickness = 3; f.ScrollBarImageColor3 = C.border
+	f.CanvasSize = UDim2.new(0, 0, 0, 0); f.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	f.Visible = visible; f.Parent = panel
+	local lay = Instance.new("UIListLayout", f)
+	lay.Padding = UDim.new(0, 6); lay.SortOrder = Enum.SortOrder.LayoutOrder
+	local pad = Instance.new("UIPadding", f)
+	pad.PaddingTop = UDim.new(0, 4); pad.PaddingBottom = UDim.new(0, 4)
+	return f
+end
+
+local contentPlayers  = makeContent(true)
+local contentCmds     = makeContent(false)
+local contentSettings = makeContent(false)
+local allContents     = { contentPlayers, contentCmds, contentSettings }
+
+local function setTab(idx)
+	for i, btn in ipairs(tabBtns) do
+		local active = (i == idx)
+		btn.TextColor3 = active and C.white or Color3.fromRGB(110, 95, 140)
+		tabUnderlines[i].Visible = active
+		allContents[i].Visible = active
+	end
+end
+for i, btn in ipairs(tabBtns) do
+	btn.MouseButton1Click:Connect(function() setTab(i) end)
+end
+
+-- ============================================================
+-- HELPER: icon button
+-- ============================================================
+
+local function makeIconBtn(parent, icon, isRed, isText)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 30, 0, 30)
+	btn.BackgroundColor3 = isRed and C.red or C.btn
+	btn.Text = icon; btn.TextColor3 = isText and C.glow or C.white
+	btn.Font = Enum.Font.GothamBold; btn.TextSize = isText and 11 or 16
+	btn.BorderSizePixel = 0; btn.ZIndex = 5; btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+	local s = Instance.new("UIStroke", btn)
+	s.Color = isRed and C.red or (isText and C.glow or C.border)
+	s.Thickness = 1; s.Transparency = 0.5
+	btn.MouseEnter:Connect(function() btn.BackgroundColor3 = isRed and C.redHover or C.btnHover; s.Transparency = 0 end)
+	btn.MouseLeave:Connect(function() btn.BackgroundColor3 = isRed and C.red or C.btn; s.Transparency = 0.5 end)
+	return btn
+end
+
+-- ============================================================
+-- TAB 1: PLAYERS
+-- ============================================================
+
+local blacklistRows = {}
+
+local function addBlacklistEntry(player)
+	blacklistRows[player.UserId] = true
+end
+
+local playerRows = {}  -- track rows by UserId for removal
+
+local function createRow(player)
+	if player == lp then return end
+
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 50); row.BackgroundColor3 = C.card
+	row.BorderSizePixel = 0; row.ZIndex = 2; row.Parent = contentPlayers
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 12)
+	playerRows[player.UserId] = row
+
+	local rowStroke = Instance.new("UIStroke", row)
+	rowStroke.Color = C.border; rowStroke.Thickness = 1; rowStroke.Transparency = 0.6
+	row.MouseEnter:Connect(function() rowStroke.Transparency = 0.15 end)
+	row.MouseLeave:Connect(function() rowStroke.Transparency = 0.6 end)
+
+	local leftBtn = Instance.new("TextButton")
+	leftBtn.Size = UDim2.new(0, 160, 1, 0); leftBtn.BackgroundTransparency = 1
+	leftBtn.Text = ""; leftBtn.ZIndex = 3; leftBtn.Parent = row
+	leftBtn.MouseButton1Click:Connect(function()
+		if stealDelay > 0 then task.wait(stealDelay / 100) end
+		spamAction(player, "all")
+		local orig = row.BackgroundColor3; row.BackgroundColor3 = C.btnHover
+		task.delay(0.15, function() row.BackgroundColor3 = orig end)
+	end)
+
+	local avatarBg = Instance.new("Frame")
+	avatarBg.Size = UDim2.new(0, 38, 0, 38); avatarBg.Position = UDim2.new(0, 6, 0.5, -19)
+	avatarBg.BackgroundColor3 = C.border; avatarBg.BorderSizePixel = 0
+	avatarBg.ZIndex = 4; avatarBg.Parent = row
+	Instance.new("UICorner", avatarBg).CornerRadius = UDim.new(1, 0)
+	local avatar = Instance.new("ImageLabel")
+	avatar.Size = UDim2.new(1, -4, 1, -4); avatar.Position = UDim2.new(0, 2, 0, 2)
+	avatar.BackgroundTransparency = 1
+	avatar.Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150"
+	avatar.ZIndex = 5; avatar.Parent = avatarBg
+	Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
+
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Position = UDim2.new(0, 52, 0, 9); nameLabel.Size = UDim2.new(0, 110, 0, 17)
+	nameLabel.BackgroundTransparency = 1; nameLabel.Text = player.DisplayName
+	nameLabel.TextColor3 = C.text; nameLabel.Font = Enum.Font.GothamBold
+	nameLabel.TextSize = 12; nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+	nameLabel.ZIndex = 4; nameLabel.Parent = row
+
+	local userLabel = Instance.new("TextLabel")
+	userLabel.Position = UDim2.new(0, 52, 0, 28); userLabel.Size = UDim2.new(0, 110, 0, 12)
+	userLabel.BackgroundTransparency = 1; userLabel.Text = "@" .. player.Name
+	userLabel.TextColor3 = C.subtext; userLabel.Font = Enum.Font.Gotham
+	userLabel.TextSize = 9; userLabel.TextXAlignment = Enum.TextXAlignment.Left
+	userLabel.ZIndex = 4; userLabel.Parent = row
+
+	local btnHolder = Instance.new("Frame")
+	btnHolder.Position = UDim2.new(1, -268, 0.5, -15); btnHolder.Size = UDim2.new(0, 260, 0, 30)
+	btnHolder.BackgroundTransparency = 1; btnHolder.ZIndex = 3; btnHolder.Parent = row
+	local btnList = Instance.new("UIListLayout", btnHolder)
+	btnList.FillDirection = Enum.FillDirection.Horizontal
+	btnList.Padding = UDim.new(0, 4); btnList.VerticalAlignment = Enum.VerticalAlignment.Center
+
+	for _, action in ipairs(ACTIONS) do
+		local btn = makeIconBtn(btnHolder, action.label, false, action.isText)
+		btn.MouseButton1Click:Connect(function()
+			spamAction(player, action.key)
+			local orig = btn.BackgroundColor3; btn.BackgroundColor3 = C.glow
+			task.delay(0.12, function() btn.BackgroundColor3 = orig end)
+		end)
+	end
+
+	local nuke = makeIconBtn(btnHolder, "🚫", true, false)
+	local blacklistTag = nil
+
+	local function lockRow()
+		row.BackgroundColor3 = Color3.fromRGB(20, 16, 28)
+		rowStroke.Color = Color3.fromRGB(70, 58, 88); rowStroke.Transparency = 0.4
+		nameLabel.TextColor3 = Color3.fromRGB(85, 72, 105)
+		userLabel.TextColor3 = Color3.fromRGB(65, 55, 80)
+		avatarBg.BackgroundColor3 = Color3.fromRGB(55, 44, 72)
+		for _, child in ipairs(btnHolder:GetChildren()) do
+			if child:IsA("TextButton") and child ~= nuke then
+				child.BackgroundColor3 = Color3.fromRGB(22, 18, 32)
+				child.TextColor3 = Color3.fromRGB(65, 55, 80); child.AutoButtonColor = false
+			end
+		end
+		nuke.Text = "🔒"; nuke.BackgroundColor3 = Color3.fromRGB(38, 32, 52)
+		nuke.TextColor3 = Color3.fromRGB(110, 88, 148)
+		blacklistTag = Instance.new("TextLabel")
+		blacklistTag.Size = UDim2.new(0, 90, 0, 15); blacklistTag.Position = UDim2.new(0, 52, 0, 9)
+		blacklistTag.BackgroundColor3 = Color3.fromRGB(55, 18, 18); blacklistTag.BackgroundTransparency = 0.3
+		blacklistTag.Text = "BLACKLISTED"; blacklistTag.TextColor3 = Color3.fromRGB(200, 75, 75)
+		blacklistTag.Font = Enum.Font.GothamBold; blacklistTag.TextSize = 8
+		blacklistTag.ZIndex = 6; blacklistTag.Parent = row
+		Instance.new("UICorner", blacklistTag).CornerRadius = UDim.new(1, 0)
+		addBlacklistEntry(player)
+	end
+
+	local function unlockRow()
+		row.BackgroundColor3 = C.card
+		rowStroke.Color = C.border; rowStroke.Transparency = 0.6
+		nameLabel.TextColor3 = C.text; userLabel.TextColor3 = C.subtext
+		avatarBg.BackgroundColor3 = C.border
+		for _, child in ipairs(btnHolder:GetChildren()) do
+			if child:IsA("TextButton") and child ~= nuke then
+				child.BackgroundColor3 = C.btn; child.TextColor3 = C.white; child.AutoButtonColor = true
+			end
+		end
+		nuke.Text = "🚫"; nuke.BackgroundColor3 = C.red; nuke.TextColor3 = C.white
+		if blacklistTag then blacklistTag:Destroy(); blacklistTag = nil end
+		blacklistRows[player.UserId] = nil
+	end
+
+	nuke.MouseButton1Click:Connect(function()
+		if isBlacklisted(player) then
+			blacklist[player.UserId] = nil; unlockRow()
+		else
+			blacklist[player.UserId] = true; lockRow()
+		end
+	end)
+end
+
+for _, p in pairs(plrs:GetPlayers()) do createRow(p) end
+plrs.PlayerAdded:Connect(createRow)
+plrs.PlayerRemoving:Connect(function(p)
+	if playerRows[p.UserId] then
+		playerRows[p.UserId]:Destroy()
+		playerRows[p.UserId] = nil
+	end
+end)
+
+-- ============================================================
+-- TAB 2: CMDS
+-- ============================================================
+
+for _, cmd in ipairs(ALL_COMMANDS) do
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 38); row.BackgroundColor3 = C.card
+	row.BorderSizePixel = 0; row.Parent = contentCmds
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+	local rs = Instance.new("UIStroke", row); rs.Color = C.border; rs.Transparency = 0.6
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Position = UDim2.new(0, 12, 0.5, -8); lbl.Size = UDim2.new(1, -70, 0, 16)
+	lbl.BackgroundTransparency = 1; lbl.Text = cmd.label
+	lbl.TextColor3 = C.text; lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 3; lbl.Parent = row
+
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.new(0, 40, 0, 20); track.Position = UDim2.new(1, -50, 0.5, -10)
+	track.BackgroundColor3 = C.glow; track.Text = ""; track.BorderSizePixel = 0
+	track.ZIndex = 4; track.Parent = row
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 16, 0, 16); knob.Position = UDim2.new(1, -18, 0.5, -8)
+	knob.BackgroundColor3 = C.white; knob.BorderSizePixel = 0; knob.ZIndex = 5; knob.Parent = track
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	track.MouseButton1Click:Connect(function()
+		commandEnabled[cmd.key] = not commandEnabled[cmd.key]
+		if commandEnabled[cmd.key] then
+			track.BackgroundColor3 = C.glow; knob.Position = UDim2.new(1, -18, 0.5, -8); lbl.TextColor3 = C.text
+		else
+			track.BackgroundColor3 = Color3.fromRGB(45, 36, 65); knob.Position = UDim2.new(0, 2, 0.5, -8); lbl.TextColor3 = C.subtext
+		end
+	end)
+end
+
+-- ============================================================
+-- TAB 3: SETTINGS — shared helpers
+-- ============================================================
+
+local function makeSettingRow(parent, labelText, descText)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 56); row.BackgroundColor3 = C.card
+	row.BorderSizePixel = 0; row.Parent = parent
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
+	local rs = Instance.new("UIStroke", row); rs.Color = C.border; rs.Transparency = 0.55
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Position = UDim2.new(0, 12, 0, 8); lbl.Size = UDim2.new(1, -70, 0, 18)
+	lbl.BackgroundTransparency = 1; lbl.Text = labelText
+	lbl.TextColor3 = C.text; lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 13; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 3; lbl.Parent = row
+
+	local desc = Instance.new("TextLabel")
+	desc.Position = UDim2.new(0, 12, 0, 30); desc.Size = UDim2.new(1, -70, 0, 14)
+	desc.BackgroundTransparency = 1; desc.Text = descText
+	desc.TextColor3 = C.subtext; desc.Font = Enum.Font.Gotham
+	desc.TextSize = 10; desc.TextXAlignment = Enum.TextXAlignment.Left; desc.ZIndex = 3; desc.Parent = row
+
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.new(0, 44, 0, 22); track.Position = UDim2.new(1, -54, 0.5, -11)
+	track.BackgroundColor3 = Color3.fromRGB(45, 36, 65)
+	track.Text = ""; track.BorderSizePixel = 0; track.ZIndex = 4; track.Parent = row
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 18, 0, 18); knob.Position = UDim2.new(0, 2, 0.5, -9)
+	knob.BackgroundColor3 = C.white; knob.BorderSizePixel = 0; knob.ZIndex = 5; knob.Parent = track
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+	return row, track, knob, lbl
+end
+
+local function applyToggleVisual(track, knob, lbl, on)
+	track.BackgroundColor3 = on and C.glow or Color3.fromRGB(45, 36, 65)
+	knob.Position = on and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+	lbl.TextColor3 = on and C.white or C.text
+end
+
+local function wireToggle(track, knob, lbl, getState, setState)
+	track.MouseButton1Click:Connect(function()
+		local on = not getState(); setState(on)
+		applyToggleVisual(track, knob, lbl, on)
+	end)
+end
+
+local function makeSliderRow(parent, labelText, minVal, maxVal, initVal, unit, onChange)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 52); row.BackgroundColor3 = C.card
+	row.BorderSizePixel = 0; row.Parent = parent
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
+	Instance.new("UIStroke", row).Color = C.border
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Position = UDim2.new(0, 12, 0, 6); lbl.Size = UDim2.new(1, -16, 0, 16)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText .. ": " .. initVal .. " " .. unit
+	lbl.TextColor3 = C.text; lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 3; lbl.Parent = row
+
+	local trackBg = Instance.new("Frame")
+	trackBg.Size = UDim2.new(1, -24, 0, 6); trackBg.Position = UDim2.new(0, 12, 0, 32)
+	trackBg.BackgroundColor3 = Color3.fromRGB(40, 30, 60); trackBg.BorderSizePixel = 0
+	trackBg.ZIndex = 3; trackBg.Parent = row
+	Instance.new("UICorner", trackBg).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new((initVal - minVal)/(maxVal - minVal), 0, 1, 0)
+	fill.BackgroundColor3 = C.glow; fill.BorderSizePixel = 0; fill.ZIndex = 4; fill.Parent = trackBg
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("TextButton")
+	knob.Size = UDim2.new(0, 16, 0, 16); knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Position = UDim2.new((initVal - minVal)/(maxVal - minVal), 0, 0.5, 0)
+	knob.BackgroundColor3 = C.white; knob.Text = ""; knob.BorderSizePixel = 0
+	knob.ZIndex = 5; knob.Parent = trackBg
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local dragging = false
+	knob.InputBegan:Connect(function(inp) if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true end end)
+	knob.InputEnded:Connect(function(inp) if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+	local function applySlider(x)
+		local rel = math.clamp((x - trackBg.AbsolutePosition.X) / trackBg.AbsoluteSize.X, 0, 1)
+		local val = math.floor(minVal + rel * (maxVal - minVal) + 0.5)
+		fill.Size = UDim2.new(rel, 0, 1, 0); knob.Position = UDim2.new(rel, 0, 0.5, 0)
+		lbl.Text = labelText .. ": " .. val .. " " .. unit; onChange(val)
+	end
+	uis.InputChanged:Connect(function(inp)
+		if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then applySlider(inp.Position.X) end
+	end)
+	trackBg.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then applySlider(inp.Position.X) end
+	end)
+end
+
+local function makeSecTitle(parent, text)
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.new(1, -4, 0, 22); t.BackgroundTransparency = 1
+	t.Text = text; t.TextColor3 = C.glow; t.Font = Enum.Font.GothamBold
+	t.TextSize = 11; t.TextXAlignment = Enum.TextXAlignment.Left; t.ZIndex = 3; t.Parent = parent
+	local l = Instance.new("Frame")
+	l.Size = UDim2.new(1, -4, 0, 1); l.BackgroundColor3 = C.border
+	l.BackgroundTransparency = 0.55; l.BorderSizePixel = 0; l.ZIndex = 3; l.Parent = parent
+end
+
+-- ============================================================
+-- SETTINGS — CLICK TO AP
+-- ============================================================
+
+makeSecTitle(contentSettings, "CLICK TO AP")
+
+local _, capTrack, capKnob, capLbl = makeSettingRow(contentSettings, "Click-to-AP", "Click a player in-game to run all commands on them")
+wireToggle(capTrack, capKnob, capLbl, function() return clickToAP end, function(v) clickToAP = v; saveSettings() end)
+
+local _, rndTrack, rndKnob, rndLbl = makeSettingRow(contentSettings, "Random Command Mode", "With Click-to-AP: fires one random enabled command per click")
+wireToggle(rndTrack, rndKnob, rndLbl, function() return randomMode end, function(v) randomMode = v; saveSettings() end)
+
+-- ============================================================
+-- CLICK-TO-AP RAYCAST
+-- ============================================================
+
+local camera = workspace.CurrentCamera
+
+uis.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if not clickToAP then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+
+	local unitRay   = camera:ScreenPointToRay(input.Position.X, input.Position.Y)
+	local rayResult = workspace:Raycast(unitRay.Origin, unitRay.Direction * 500)
+	if not rayResult then return end
+
+	local hit = rayResult.Instance
+	local character = hit
+	while character and character.Parent ~= workspace do character = character.Parent end
+	if not character then return end
+
+	local target = nil
+	for _, p in pairs(plrs:GetPlayers()) do
+		if p.Character == character then target = p; break end
+	end
+	if not target or target == lp then return end
+	if isBlacklisted(target) then return end
+
+	if clickDelay > 0 then task.wait(clickDelay / 100) end
+
+	if randomMode then
+		local pool = {}
+		for _, cmd in ipairs(ALL_COMMANDS) do
+			if commandEnabled[cmd.key] then table.insert(pool, cmd.key) end
+		end
+		if #pool == 0 then return end
+		fireAdmin(SPAM_ID, target, pool[math.random(1, #pool)])
+	else
+		spamAction(target, "all")
+	end
+end)
+
+-- ============================================================
+-- SETTINGS — PROXIMITY
+-- ============================================================
+
+local proximityAP     = false
+local proximityRange  = 40
+local showRangeCircle = false
+local circleTransp    = 0
+local proximityDelay  = 3
+local rangeCirclePart = nil
+local proxCooldowns   = {}
+local lastGroundY     = nil
+
+local function updateRangeCircle()
+	if showRangeCircle and lp.Character then
+		local root = lp.Character:FindFirstChild("HumanoidRootPart")
+		if not root then return end
+		if not rangeCirclePart then
+			rangeCirclePart = Instance.new("Part")
+			rangeCirclePart.Name = "ProxCircle"; rangeCirclePart.Anchored = true
+			rangeCirclePart.CanCollide = false; rangeCirclePart.Shape = Enum.PartType.Cylinder
+			rangeCirclePart.Material = Enum.Material.Neon
+			rangeCirclePart.Color = Color3.fromRGB(140, 60, 255); rangeCirclePart.Parent = workspace
+		end
+		local d = proximityRange * 2
+		rangeCirclePart.Size = Vector3.new(0.15, d, d)
+		local groundY = root.Position.Y - 3
+		local rayDown = workspace:Raycast(root.Position, Vector3.new(0, -20, 0), RaycastParams.new())
+		if rayDown then groundY = rayDown.Position.Y + 0.1 end
+		rangeCirclePart.CFrame = CFrame.new(Vector3.new(root.Position.X, groundY, root.Position.Z)) * CFrame.Angles(0, 0, math.pi/2)
+		rangeCirclePart.Transparency = circleTransp / 100
+	else
+		if rangeCirclePart then rangeCirclePart:Destroy(); rangeCirclePart = nil end
+		lastGroundY = nil
+	end
+end
+
+task.spawn(function()
+	while true do
+		task.wait(0.05)
+		if showRangeCircle and rangeCirclePart and lp.Character then
+			local root = lp.Character:FindFirstChild("HumanoidRootPart")
+			if root then
+				local rayDown = workspace:Raycast(root.Position, Vector3.new(0, -20, 0), RaycastParams.new())
+				local targetY = rayDown and (rayDown.Position.Y + 0.1) or (root.Position.Y - 3)
+				if not lastGroundY then lastGroundY = targetY end
+				lastGroundY = lastGroundY + (targetY - lastGroundY) * 0.15
+				rangeCirclePart.CFrame = CFrame.new(Vector3.new(root.Position.X, lastGroundY, root.Position.Z)) * CFrame.Angles(0, 0, math.pi/2)
+			end
+		else
+			lastGroundY = nil
+		end
+	end
+end)
+
+makeSecTitle(contentSettings, "PROXIMITY")
+
+local _, proxTrack, proxKnob, proxLbl = makeSettingRow(contentSettings, "Proximity AP", "Auto-runs all commands on players that enter your range")
+wireToggle(proxTrack, proxKnob, proxLbl, function() return proximityAP end, function(v) proximityAP = v end)
+
+local proxWarn = Instance.new("TextLabel")
+proxWarn.Size = UDim2.new(1, -4, 0, 24); proxWarn.BackgroundColor3 = Color3.fromRGB(40, 28, 10)
+proxWarn.BackgroundTransparency = 0.3
+proxWarn.Text = "⚠  Proximity AP always resets to OFF on new server."
+proxWarn.TextColor3 = Color3.fromRGB(255, 200, 60); proxWarn.Font = Enum.Font.Gotham; proxWarn.TextSize = 10
+proxWarn.TextXAlignment = Enum.TextXAlignment.Left; proxWarn.ZIndex = 3; proxWarn.Parent = contentSettings
+Instance.new("UICorner", proxWarn).CornerRadius = UDim.new(0, 6)
+Instance.new("UIPadding", proxWarn).PaddingLeft = UDim.new(0, 8)
+
+makeSliderRow(contentSettings, "Range", 5, 100, proximityRange, "studs", function(v) proximityRange = v; updateRangeCircle() end)
+
+local _, srcTrack, srcKnob, srcLbl = makeSettingRow(contentSettings, "Show Range Circle", "Shows a neon circle around you at your proximity range")
+wireToggle(srcTrack, srcKnob, srcLbl, function() return showRangeCircle end, function(v) showRangeCircle = v; updateRangeCircle() end)
+
+makeSliderRow(contentSettings, "Circle Transparency", 0, 100, 0, "%", function(v)
+	circleTransp = v; if rangeCirclePart then rangeCirclePart.Transparency = v / 100 end
+end)
+
+makeSliderRow(contentSettings, "Proximity Delay", 1, 30, proximityDelay, "s", function(v) proximityDelay = v end)
+
+task.spawn(function()
+	while true do
+		task.wait(0.25)
+		if not proximityAP then continue end
+		local lChar = lp.Character; if not lChar then continue end
+		local lRoot = lChar:FindFirstChild("HumanoidRootPart"); if not lRoot then continue end
+		local now = os.clock()
+		for _, p in pairs(plrs:GetPlayers()) do
+			if p == lp or isBlacklisted(p) then continue end
+			local pChar = p.Character; if not pChar then continue end
+			local pRoot = pChar:FindFirstChild("HumanoidRootPart"); if not pRoot then continue end
+			if (lRoot.Position - pRoot.Position).Magnitude <= proximityRange then
+				local lastHit = proxCooldowns[p.UserId] or 0
+				if (now - lastHit) >= proximityDelay then
+					proxCooldowns[p.UserId] = now; spamAction(p, "all")
+				end
+			end
+		end
+	end
+end)
+
+-- ============================================================
+-- SETTINGS — FIRING MODE
+-- ============================================================
+
+makeSecTitle(contentSettings, "FIRING MODE")
+makeSliderRow(contentSettings, "Main Delay",  0, 30, mainDelay,  "cs", function(v) mainDelay  = v end)
+makeSliderRow(contentSettings, "Click Delay", 0, 30, clickDelay, "cs", function(v) clickDelay = v end)
+makeSliderRow(contentSettings, "Steal Delay", 0, 30, stealDelay, "cs", function(v) stealDelay = v end)
+
+local firingInfo = Instance.new("TextLabel")
+firingInfo.Size = UDim2.new(1, -4, 0, 36); firingInfo.BackgroundColor3 = Color3.fromRGB(12, 30, 28)
+firingInfo.BackgroundTransparency = 0.3
+firingInfo.Text = "💡 Delay between each command in centiseconds.\n0 = instant (risky)  ·  30 = 0.3s (safe)"
+firingInfo.TextColor3 = Color3.fromRGB(100, 220, 180); firingInfo.Font = Enum.Font.Gotham; firingInfo.TextSize = 10
+firingInfo.TextXAlignment = Enum.TextXAlignment.Left; firingInfo.TextYAlignment = Enum.TextYAlignment.Center
+firingInfo.ZIndex = 3; firingInfo.Parent = contentSettings
+Instance.new("UICorner", firingInfo).CornerRadius = UDim.new(0, 6)
+Instance.new("UIPadding", firingInfo).PaddingLeft = UDim.new(0, 8)
+
+-- ============================================================
+-- SETTINGS — PANELS
+-- ============================================================
+
+makeSecTitle(contentSettings, "PANELS")
+
+local _, ahTrack, ahKnob, ahLbl = makeSettingRow(contentSettings, "Auto-Hide Main GUI", "Hides the main panel when not hovering over it.")
+wireToggle(ahTrack, ahKnob, ahLbl, function() return autoHideGUI end, function(v)
+	autoHideGUI = v; saveSettings()
+	if v then panel.BackgroundTransparency = 0.92; panelStroke.Transparency = 0.8
+	else panel.BackgroundTransparency = 0; panelStroke.Transparency = 0.15 end
+end)
+
+panel.MouseEnter:Connect(function()
+	if autoHideGUI then panel.BackgroundTransparency = 0; panelStroke.Transparency = 0.15 end
+end)
+panel.MouseLeave:Connect(function()
+	if autoHideGUI then panel.BackgroundTransparency = 0.92; panelStroke.Transparency = 0.8 end
+end)
+
+-- ============================================================
+-- SETTINGS — KEYBINDS
+-- ============================================================
+
+makeSecTitle(contentSettings, "KEYBINDS")
+
+local function makeKeybindRow(parent, keyLabel, actionLabel)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 34); row.BackgroundColor3 = C.card
+	row.BorderSizePixel = 0; row.Parent = parent
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+	Instance.new("UIStroke", row).Color = C.border
+
+	local badge = Instance.new("TextLabel")
+	badge.Size = UDim2.new(0, 38, 0, 20); badge.Position = UDim2.new(0, 8, 0.5, -10)
+	badge.BackgroundColor3 = C.btn; badge.Text = keyLabel
+	badge.TextColor3 = C.glow; badge.Font = Enum.Font.GothamBold; badge.TextSize = 10
+	badge.ZIndex = 3; badge.Parent = row
+	Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 4)
+	Instance.new("UIStroke", badge).Color = C.border
+
+	local al = Instance.new("TextLabel")
+	al.Size = UDim2.new(1, -60, 1, 0); al.Position = UDim2.new(0, 54, 0, 0)
+	al.BackgroundTransparency = 1; al.Text = actionLabel
+	al.TextColor3 = C.text; al.Font = Enum.Font.Gotham; al.TextSize = 11
+	al.TextXAlignment = Enum.TextXAlignment.Left; al.ZIndex = 3; al.Parent = row
+end
+
+makeKeybindRow(contentSettings, "P",      "Toggle Proximity AP")
+makeKeybindRow(contentSettings, "RCtrl",  "Hide / Show Main GUI")
+makeKeybindRow(contentSettings, "Z",      "Toggle Click-to-AP")
+makeKeybindRow(contentSettings, "R",      "Toggle Random Command Mode")
+makeKeybindRow(contentSettings, "N",      "Nearest Player — all commands")
+makeKeybindRow(contentSettings, "B",      "Base Owner")
+
+-- ============================================================
+-- KEYBIND LOGIC
+-- ============================================================
+
+uis.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	local key = input.KeyCode
+
+	if key == Enum.KeyCode.P then
+		proximityAP = not proximityAP
+		applyToggleVisual(proxTrack, proxKnob, proxLbl, proximityAP)
+
+	elseif key == Enum.KeyCode.RightControl then
+		sg.Enabled = not sg.Enabled
+
+	elseif key == Enum.KeyCode.Z then
+		clickToAP = not clickToAP
+		applyToggleVisual(capTrack, capKnob, capLbl, clickToAP)
+		saveSettings()
+
+	elseif key == Enum.KeyCode.R then
+		randomMode = not randomMode
+		applyToggleVisual(rndTrack, rndKnob, rndLbl, randomMode)
+		saveSettings()
+
+	elseif key == Enum.KeyCode.N then
+		local nearest = getNearestPlayer()
+		if nearest then spamAction(nearest, "all") end
+
+	elseif key == Enum.KeyCode.B then
+		-- Base Owner — TBD
+	end
+end)
+
+-- ============================================================
+-- LOAD SAVED SETTINGS
+-- ============================================================
+
+local saved = getSaved()
+if saved then
+	if saved.autoHideGUI then
+		autoHideGUI = true
+		applyToggleVisual(ahTrack, ahKnob, ahLbl, true)
+		panel.BackgroundTransparency = 0.92; panelStroke.Transparency = 0.8
+	end
+	if saved.clickToAP then
+		clickToAP = true
+		applyToggleVisual(capTrack, capKnob, capLbl, true)
+	end
+	if saved.randomMode then
+		randomMode = true
+		applyToggleVisual(rndTrack, rndKnob, rndLbl, true)
+	end
+end
+
+-- ============================================================
+-- MINIMISED PILL
+-- ============================================================
+
+local miniPill = Instance.new("TextButton")
+miniPill.Size = UDim2.new(0, 130, 0, 28); miniPill.Position = UDim2.new(0, 20, 0.92, 0)
+miniPill.BackgroundColor3 = C.bg; miniPill.Text = "◈  Nova Trades"
+miniPill.TextColor3 = C.glow; miniPill.Font = Enum.Font.GothamBold
+miniPill.TextSize = 12; miniPill.Visible = false; miniPill.BorderSizePixel = 0
+miniPill.ZIndex = 10; miniPill.Parent = sg
+Instance.new("UICorner", miniPill).CornerRadius = UDim.new(1, 0)
+local miniStroke = Instance.new("UIStroke", miniPill)
+miniStroke.Color = C.border; miniStroke.Thickness = 1.5
+
+minBtn.MouseButton1Click:Connect(function()
+	panel.Visible = false; miniPill.Visible = true
+end)
+miniPill.MouseButton1Click:Connect(function()
+	panel.Visible = true; miniPill.Visible = false
+end)
+
+-- ============================================================
+-- DRAG
+-- ============================================================
+
+local dragging, dragStart, startPos = false, nil, nil
+titleBar.InputBegan:Connect(function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true; dragStart = inp.Position; startPos = panel.Position
+	end
+end)
+titleBar.InputEnded:Connect(function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+uis.InputChanged:Connect(function(inp)
+	if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
+		local d = inp.Position - dragStart
+		panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+end)
+
+local mDrag, mDragStart, mStartPos = false, nil, nil
+miniPill.InputBegan:Connect(function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+		mDrag = true; mDragStart = inp.Position; mStartPos = miniPill.Position
+	end
+end)
+miniPill.InputEnded:Connect(function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 then mDrag = false end
+end)
+uis.InputChanged:Connect(function(inp)
+	if mDrag and inp.UserInputType == Enum.UserInputType.MouseMovement then
+		local d = inp.Position - mDragStart
+		miniPill.Position = UDim2.new(mStartPos.X.Scale, mStartPos.X.Offset + d.X, mStartPos.Y.Scale, mStartPos.Y.Offset + d.Y)
+	end
+end)
